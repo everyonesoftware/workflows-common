@@ -19,6 +19,14 @@ on:
         description: Workspace-relative staging directory
         type: string
         required: true
+      evidence-path:
+        description: Optional separate workspace-relative directory for non-secret diagnostics
+        type: string
+        default: ''
+      read-publications:
+        description: Make the read-only repository token available to the trusted build script
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,8 +39,22 @@ jobs:
       BUILD_SCRIPT: ${{ inputs.build-script }}
       RELEASE_VERSION: ${{ inputs.version }}
       RELEASE_ARTIFACT_DIR: ${{ inputs.artifact-path }}
+      RELEASE_EVIDENCE_DIR: ${{ inputs.evidence-path }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Require a trusted ref for reading publications
+        if: inputs.read-publications
+        shell: pwsh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_FORK: ${{ toJSON(github.event.repository.fork) }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -cnotin @('push', 'workflow_dispatch') -or
+              $env:REPOSITORY_FORK -cne 'false' -or -not $env:DEFAULT_BRANCH -or
+              $env:GITHUB_REF -cne "refs/heads/$env:DEFAULT_BRANCH") {
+            throw 'Reading publications requires a trusted push or dispatch on the default branch of a non-fork repository.'
+          }
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -50,8 +72,64 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Run caller build
+        if: '!inputs.read-publications'
         shell: pwsh
         run: '& (Join-Path $env:GITHUB_WORKSPACE $env:BUILD_SCRIPT)'
+      - name: Run trusted caller build with read-only publication access
+        if: inputs.read-publications
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '& (Join-Path $env:GITHUB_WORKSPACE $env:BUILD_SCRIPT)'
+      - name: Validate diagnostic directory even after a failed build
+        if: always() && inputs.evidence-path != '' && steps.checkout.outcome == 'success'
+        id: evidence
+        shell: pwsh
+        run: |
+          $componentPattern = '[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_-])?'
+          if ($env:RELEASE_EVIDENCE_DIR -cnotmatch "\A$componentPattern(/$componentPattern)*\z") {
+            throw 'evidence-path must be a literal workspace-relative path (use forward slashes).'
+          }
+          $evidence = "$env:RELEASE_EVIDENCE_DIR/"
+          $stage = "$env:RELEASE_ARTIFACT_DIR/"
+          if ($evidence.StartsWith($stage, [StringComparison]::OrdinalIgnoreCase) -or
+              $stage.StartsWith($evidence, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'evidence-path and artifact-path must be separate directories.'
+          }
+          $path = $env:GITHUB_WORKSPACE
+          $directoryExists = $true
+          foreach ($component in $env:RELEASE_EVIDENCE_DIR.Split('/')) {
+            if ($component -match '\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|\z)') {
+              throw 'evidence-path cannot use reserved Windows device names.'
+            }
+            $path = Join-Path $path $component
+            if (-not $directoryExists -or -not (Test-Path -LiteralPath $path)) {
+              $directoryExists = $false
+              continue
+            }
+            $item = Get-Item -LiteralPath $path -Force
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              throw 'evidence-path must be a directory and cannot traverse links or reparse points.'
+            }
+          }
+          if (-not $directoryExists) {
+            Write-Warning 'No Windows diagnostic directory was created.'
+            exit 0
+          }
+          $link = Get-ChildItem -LiteralPath $path -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1
+          if ($link) { throw 'evidence-path cannot contain links or reparse points.' }
+          'available=true' >> $env:GITHUB_OUTPUT
+      - name: Retain Windows diagnostics
+        if: always() && steps.evidence.outcome == 'success' && steps.evidence.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-name }}-evidence
+          path: ${{ inputs.evidence-path }}/
+          if-no-files-found: warn
+          retention-days: 30
+          include-hidden-files: false
+          archive: true
+          overwrite: true
       - name: Validate staged artifact
         uses: $/actions/validate-native-build
         with:

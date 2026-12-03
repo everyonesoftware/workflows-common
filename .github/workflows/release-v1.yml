@@ -1,0 +1,173 @@
+name: Release native apps v1
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Workspace-relative release configuration file
+        type: string
+        default: .github/release.json
+    secrets:
+      keystore-base64:
+        required: false
+      keystore-password:
+        required: false
+      key-alias:
+        required: false
+      key-password:
+        required: false
+
+permissions: {}
+
+# Hold the lock from baseline discovery through publication, not just the write.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('native-release-v1-pr-{0}', github.run_id) || format('native-release-v1-{0}', github.repository) }}
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    # PRs run verification alone, without release credentials or the release lock.
+    if: >-
+      github.event_name == 'pull_request' ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+       github.event.repository.full_name == github.repository &&
+       toJSON(github.event.repository.fork) == 'false' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.release.outputs.plan }}
+      android: ${{ steps.release.outputs.android }}
+      windows: ${{ steps.release.outputs.windows }}
+      version: ${{ steps.release.outputs.version }}
+      android-script: ${{ steps.release.outputs.android-script }}
+      android-path: ${{ steps.release.outputs.android-path }}
+      windows-script: ${{ steps.release.outputs.windows-script }}
+      windows-path: ${{ steps.release.outputs.windows-path }}
+      windows-evidence: ${{ steps.release.outputs.windows-evidence }}
+    steps:
+      - name: Require the exact default-branch ref
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # GitHub expression string comparisons are case-insensitive; Git refs are not.
+          if [[ -z "$DEFAULT_BRANCH" || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo '::error::Native releases require the exact default-branch ref.'
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify source and plan native releases
+        id: release
+        uses: $/actions/release-v1
+        with:
+          mode: plan
+          config: ${{ inputs.config }}
+        env:
+          GH_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
+
+  android:
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.plan.outputs.android == 'true'
+    uses: $/.github/workflows/build-android-v1.yml
+    permissions:
+      contents: read
+    with:
+      build-script: ${{ needs.plan.outputs.android-script }}
+      version: ${{ needs.plan.outputs.version }}
+      artifact-name: release-android-${{ github.sha }}
+      artifact-path: ${{ needs.plan.outputs.android-path }}
+      signing-enabled: true
+    secrets:
+      keystore-base64: ${{ secrets.keystore-base64 }}
+      keystore-password: ${{ secrets.keystore-password }}
+      key-alias: ${{ secrets.key-alias }}
+      key-password: ${{ secrets.key-password }}
+
+  windows:
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.plan.outputs.windows == 'true'
+    uses: $/.github/workflows/build-windows-v1.yml
+    permissions:
+      contents: read
+    with:
+      build-script: ${{ needs.plan.outputs.windows-script }}
+      version: ${{ needs.plan.outputs.version }}
+      artifact-name: release-windows-${{ github.sha }}
+      artifact-path: ${{ needs.plan.outputs.windows-path }}
+      evidence-path: ${{ needs.plan.outputs.windows-evidence }}
+      read-publications: true
+
+  publish:
+    needs: [plan, android, windows]
+    # The status function makes unselected (skipped) builds acceptable, not failed selected builds.
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.android == 'true' && needs.android.result == 'success') ||
+       (needs.plan.outputs.android == 'false' && needs.android.result == 'skipped')) &&
+      ((needs.plan.outputs.windows == 'true' && needs.windows.result == 'success') ||
+       (needs.plan.outputs.windows == 'false' && needs.windows.result == 'skipped')) &&
+      (needs.plan.outputs.android == 'true' || needs.plan.outputs.windows == 'true')
+    concurrency:
+      group: native-release-v1-writer-${{ github.repository }}
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Create a fresh directory outside the checkout
+        id: artifacts
+        shell: bash
+        run: |
+          directory=$(mktemp -d "${RUNNER_TEMP:?}/release-v1.XXXXXXXX")
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+      - name: Download Android build
+        if: needs.plan.outputs.android == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-android-${{ github.sha }}
+          path: ${{ steps.artifacts.outputs.directory }}/android
+          digest-mismatch: error
+      - name: Download Windows build
+        if: needs.plan.outputs.windows == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-windows-${{ github.sha }}
+          path: ${{ steps.artifacts.outputs.directory }}/windows
+          digest-mismatch: error
+      - name: Install Android verification tools
+        if: needs.plan.outputs.android == 'true'
+        shell: bash
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+      - name: Verify packages and publish the full release
+        uses: $/actions/release-v1
+        with:
+          mode: publish
+          config: ${{ inputs.config }}
+          plan: ${{ needs.plan.outputs.plan }}
+          artifacts: ${{ steps.artifacts.outputs.directory }}
+        env:
+          GH_TOKEN: ${{ github.token }}

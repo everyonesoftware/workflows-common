@@ -96,6 +96,83 @@ secrets:
 
 The caller must restrict production signing to trusted workflow definitions and protected refs. The shared workflow rejects signing for events other than `push` and `workflow_dispatch`; it does not decide which refs to release. The shell sees `RELEASE_SIGNING_ENABLED` as `true` or `false` (default `false`). Only the signed script step receives `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD`; any empty value fails before the script runs. The caller script owns temporary key material and cleanup, APK signing and signer verification. Keep credentials and key files out of the staged directory. Do not publish outputs from unsigned jobs as production releases.
 
+The Windows builder accepts optional `evidence-path` and `read-publications` inputs. Evidence is a separate literal workspace-relative directory, available to the script as `RELEASE_EVIDENCE_DIR`. If the script writes non-secret diagnostics there, the builder retains them as `<artifact-name>-evidence` even if the build fails; the evidence and production staging paths must not overlap. With `read-publications: true`, only the build step receives a read-only `GH_TOKEN`, and only on the exact default branch of a non-fork repository after a push or manual dispatch. Omit both inputs to retain the original build-only behavior.
+
+## Native release workflow
+
+`release-v1.yml` verifies the caller checkout, selects Android and/or Windows against their independently verified publication baselines, calls the native builders above, and publishes one full GitHub Release. Unchanged platforms keep their original version and download links; a build failure on any selected platform blocks the entire publication. If neither platform is selected, verification still runs and no release is created.
+
+```yaml
+# .github/workflows/ci.yml in the app repository
+name: Verify and release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      !github.event.repository.fork
+    uses: everyonesoftware/workflows-common/.github/workflows/release-v1.yml@COMMON_COMMIT_SHA
+    permissions:
+      contents: write
+    # With no `with` block, the config path is .github/release.json.
+    secrets:
+      keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+      key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
+```
+
+Replace `main` with the actual default branch and pin `COMMON_COMMIT_SHA` to a reviewed full SHA. If using a different config path, pass `with: { config: path/to/release.json }`. Omit `secrets` for Windows-only repositories; Android production builds require all four. The reusable workflow only builds and publishes on a non-fork caller's default-branch push or manual dispatch. Keep the default branch protected and review changes to the caller workflow, config, build scripts and hooks as release code. For `pull_request`, prefer running the same verification script in a separate read-only job. If you call this reusable workflow on `pull_request`, it verifies only, with no release token, no production builds and no publication; do not forward signing secrets for that event. Do not use `pull_request_target` to run untrusted verification.
+
+Only publication has `contents: write`; planning and both native build calls have `contents: read`. The reusable workflow queues overlapping runs from baseline discovery through publication in `native-release-v1-${{ github.repository }}`; the publish job also takes an explicit writer lock in `native-release-v1-writer-${{ github.repository }}`. Do not set either group in the calling workflow, and disable competing release writers at migration. A writer outside Actions does not honor these locks. Retain a single primary caller workflow: the version uses that caller's run number.
+
+### Caller configuration and hooks
+
+```json
+{
+  "schema": 1,
+  "name": "Example App",
+  "verify": "scripts/verify.sh",
+  "platforms": {
+    "android": {
+      "label": "Android",
+      "script": "scripts/build-android.sh",
+      "path": "dist/android",
+      "inputs": ["apps/android/", "scripts/verify-apk.mjs"],
+      "prepare": "scripts/prepare-android.mjs"
+    },
+    "windows": {
+      "label": "Windows",
+      "script": "scripts/build-windows.ps1",
+      "path": "dist/windows",
+      "evidencePath": "artifacts/native-smoke",
+      "inputs": ["apps/windows/"],
+      "baseline": "scripts/legacy-windows-baseline.mjs",
+      "prepare": "scripts/prepare-windows.mjs"
+    }
+  },
+  "sharedInputs": ["shared/"],
+  "ignoredInputs": ["README.md", "docs/"],
+  "versionOffset": 0,
+  "androidOnlyTagSuffix": "-android"
+}
+```
+
+- Include one or both platforms. `verify` is a Bash script; the native `script` and staging `path` follow the build contracts above. Classify changed paths by literal file names or directory prefixes ending in `/`; unknown paths are shared. Declare platform-specific hooks and helper paths in that platform's `inputs` when changes should not select both platforms.
+- The default version is `0.1.<run number>`. An optional `versionOffset` increases the run number for migrations. Confirm the next version exceeds your previous publications. The tag is `v<version>`, optionally with `-android` when only Android is selected and `androidOnlyTagSuffix` is configured.
+- `baseline` is an optional Node `.mjs` migration hook for a platform's legacy publication. It runs during trusted planning with read-only `GH_TOKEN`. Print one JSON value to stdout: `null` for no publication, or `{ "version": "0.1.42", "sourceSha": "<full commit SHA>", "tag": "v0.1.42", "download": "Example-Setup.exe", "checksum": "Example-Setup.exe.sha256" }`. `checksum` is optional. Use only verified published artifacts as a baseline; do not use a workflow artifact, draft, or a bare tag as release evidence. Nonzero exit means discovery failed, not that there is no baseline. Neither verification nor preparation receives the release token.
+- `prepare` is a Node `.mjs` hook run on Ubuntu. It receives `input directory`, `stage directory`, `version`, `source SHA`, and `tag` as five positional arguments. Verify the actual packages (signer, package or updater identity, version, provenance and checksums as applicable), then write only the intended public assets into the supplied stage directory. Print one JSON object `{ "download": "<asset basename>", "checksum": "<optional checksum asset basename>" }` on stdout; send diagnostics to stderr, never credentials. Central code handles release metadata, asset publication and readback; hooks must not publish or mutate remote releases. Android preparation has SDK build-tools 36.0.0 available.
+- Native jobs retain `release-android-<sha>` and `release-windows-<sha>` in the same run. Publish downloads only selected artifacts by exact name, verifies the artifact digest, and passes the platform its own directory outside the checkout. Production upload steps run only on successful builds. Optional Windows `evidencePath` enables `release-windows-<sha>-evidence`, which is not consumed by publication. Do not stage diagnostic logs as public assets. This workflow enables read-only release access for the Windows build step so a caller can generate updater notes from prior publications.
+
+Keep a permanent link to GitHub's Latest release in the app README; do not regenerate it from CI. The managed download table lives in the release description and links each platform to its original versioned assets.
+
 ## Verification
 
 Run `node --test tests/*.test.mjs` with Node.js 24 and PowerShell 7 (`pwsh` on `PATH`). The validation workflow runs the unit tests on PRs and pushes. On pushes and manual runs it also captures, uploads, downloads, and validates a simulated publication across jobs without checking out source in those jobs, accessing GHCR, joining a tailnet, or delivering a notification. This smoke test does not validate production federation or Services connectivity. A manual run also invokes both native reusable jobs with unsigned fixture scripts and verifies their downloaded artifacts against the caller SHA and version. It does not build or sign a production app.

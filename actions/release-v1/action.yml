@@ -1,0 +1,53 @@
+name: Release native apps v1 (internal)
+description: Verify and plan a caller repository or publish its selected native artifacts.
+inputs:
+  mode:
+    description: Release CLI mode (plan or publish).
+    required: true
+  config:
+    description: Workspace-relative release configuration.
+    default: .github/release.json
+  plan:
+    description: Serialized output from a successful plan step (publish only).
+  artifacts:
+    description: Absolute directory containing the selected platform artifacts (publish only).
+outputs:
+  plan:
+    description: Serialized release plan.
+    value: ${{ steps.release.outputs.plan }}
+  android:
+    description: Whether an Android build is selected (true or false).
+    value: ${{ steps.release.outputs.android }}
+  windows:
+    description: Whether a Windows build is selected (true or false).
+    value: ${{ steps.release.outputs.windows }}
+  version:
+    description: Planned release version.
+    value: ${{ steps.release.outputs.version }}
+  android-script:
+    description: Caller Android build script path.
+    value: ${{ steps.release.outputs.android-script }}
+  android-path:
+    description: Caller Android build staging directory.
+    value: ${{ steps.release.outputs.android-path }}
+  windows-script:
+    description: Caller Windows build script path.
+    value: ${{ steps.release.outputs.windows-script }}
+  windows-path:
+    description: Caller Windows build staging directory.
+    value: ${{ steps.release.outputs.windows-path }}
+  windows-evidence:
+    description: Optional caller Windows diagnostic directory.
+    value: ${{ steps.release.outputs.windows-evidence }}
+runs:
+  using: composite
+  steps:
+    - name: Run the shared release CLI
+      id: release
+      shell: bash
+      env:
+        RELEASE_MODE: ${{ inputs.mode }}
+        RELEASE_CONFIG: ${{ inputs.config }}
+        RELEASE_PLAN: ${{ inputs.plan }}
+        RELEASE_ARTIFACTS: ${{ inputs.artifacts }}
+      run: node "$GITHUB_ACTION_PATH/main.mjs"
