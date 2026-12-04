@@ -53,6 +53,10 @@ The notify job checks no caller code out. It joins Tailscale using workload iden
 
 ## Native build workflows
 
+Callers with their own build jobs can use the same pinned `actions/setup-native-android-v1` and `actions/setup-native-dotnet-v1` composites. Android supports `cache-disabled: 'true'`; .NET takes an optional `global-json-file` to preserve the caller's SDK pin. These actions do not receive signing credentials or publish anything.
+
+`actions/retain-native-artifact-v1` and `actions/restore-native-artifact-v1` each take `name` and `path`. Retain archives the already-verified staging directory for 30 days and fails on missing files; overwrite on rerun is enabled unless set to `'false'`. Restore downloads only the exact named artifact from the current run and treats a digest mismatch as fatal. Caller jobs still own all package and signer verification.
+
 `build-android-v1.yml` (Ubuntu 24.04, Temurin 21, Android platform 36 and build-tools 36.0.0) and `build-windows-v1.yml` (Windows Server 2025, .NET SDK `10.0.x`) each provide one job. Both check out the caller's exact `github.sha` with full history and without persisting credentials. The caller owns triggers, build selection, version derivation, tests, package identity, packaging, verification and publication. The shared job only builds and uploads an Actions artifact.
 
 ```yaml
@@ -172,6 +176,8 @@ Only publication has `contents: write`; planning and both native build calls hav
 - Native jobs retain `release-android-<sha>` and `release-windows-<sha>` in the same run. Publish downloads only selected artifacts by exact name, verifies the artifact digest, and passes the platform its own directory outside the checkout. Production upload steps run only on successful builds. Optional Windows `evidencePath` enables `release-windows-<sha>-evidence`, which is not consumed by publication. Do not stage diagnostic logs as public assets. This workflow enables read-only release access for the Windows build step so a caller can generate updater notes from prior publications.
 
 Keep a permanent link to GitHub's Latest release in the app README; do not regenerate it from CI. The managed download table lives in the release description and links each platform to its original versioned assets.
+
+Callers with a custom publisher can use the same Markdown renderer without adopting the v1 publisher or index schema. Pin `actions/release-notes-v1` to a full SHA and import its `module-path` output with Node.js. Call the exported `renderDescription({ repository, sections, downloads })` with verified data: each section has `label`, `version`, `sourceSha`, optional `previousSha`, and `commits` (`{ sha, subject }`); each download has `label`, `version`, `tag`, `download`, optional `checksum`, and optional `note`. Pass sections for changed platforms only, and download rows for every platform with verified public assets. The renderer only formats Markdown; verification, preservation of existing notes, and publication remain the caller's responsibility.
 
 ## Verification
 

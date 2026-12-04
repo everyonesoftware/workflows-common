@@ -1,0 +1,24 @@
+name: Retain native artifact v1
+description: Retain one verified native release staging directory for 30 days
+inputs:
+  name:
+    description: Exact artifact name in this run
+    required: true
+  path:
+    description: Public asset staging directory
+    required: true
+  overwrite:
+    description: Allow replacement of the same artifact on rerun
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}/
+        if-no-files-found: error
+        retention-days: 30
+        include-hidden-files: false
+        archive: true
+        overwrite: ${{ inputs.overwrite }}

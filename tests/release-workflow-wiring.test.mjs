@@ -49,8 +49,11 @@ test('delegates both platform builds and restores the exact artifact names into 
     assert.ok(job.includes(`artifact-name: ${artifact}`));
     assert.ok(download?.includes(`name: ${artifact}`));
     assert.ok(download.includes(`path: \${{ steps.artifacts.outputs.directory }}/${platform}`));
-    assert.ok(download.includes('digest-mismatch: error'));
+    assert.ok(download.includes('uses: $/actions/restore-native-artifact-v1'));
   }
+  const restore = source('actions/restore-native-artifact-v1/action.yml');
+  assert.match(restore, /name: \$\{\{ inputs.name \}\}\n\s+path: \$\{\{ inputs.path \}\}\n\s+digest-mismatch: error/);
+  assert.doesNotMatch(restore, /run-id:|github-token:|pattern:/);
   assert.match(release, /evidence-path: \$\{\{ needs\.plan\.outputs\.windows-evidence \}\}\n      read-publications: true/);
   assert.match(release, /windows-evidence: \$\{\{ steps\.release\.outputs\.windows-evidence \}\}/);
   assert.match(action, /windows-evidence:[\s\S]*?value: \$\{\{ steps\.release\.outputs\.windows-evidence \}\}/);

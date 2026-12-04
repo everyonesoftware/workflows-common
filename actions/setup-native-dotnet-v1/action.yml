@@ -1,0 +1,13 @@
+name: Set up native .NET v1
+description: Set up a .NET SDK from the caller's global.json or use .NET 10
+inputs:
+  global-json-file:
+    description: Workspace-relative SDK pin, if supplied by the caller
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      with:
+        global-json-file: ${{ inputs.global-json-file }}
+        dotnet-version: ${{ inputs.global-json-file == '' && '10.0.x' || '' }}

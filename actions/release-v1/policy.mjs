@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { renderDescription } from '../release-notes-v1/render.mjs';
 
 const ids = ['android', 'windows'];
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -83,33 +84,17 @@ function changeLog(cwd,config,id,plan) {
     return paths.some(path => relevant(config,id,path)) ? [{sha,subject:line.slice(41)}] : [];
   });
 }
-function md(text) {
-  return text.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/[\\`*_\[\]<>@!|~]/g,'\\$&');
-}
 export function renderNotes({repository,config,plan,platforms,cwd=process.cwd()}) {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid repository');
-  const base = `https://github.com/${repository}`;
-  const blocks = plan.selected.map(id => {
-    const changes = changeLog(cwd,config,id,plan);
-    const groups = {Improvements:[],Fixes:[]};
-    for (const {subject} of changes) {
-      const original = subject.replace(/^(?:\[verified\]\s*)+/i,'');
-      const prefix = /^([a-z]+)(?:\([^)]*\))?!?:\s*/i.exec(original);
-      const text = prefix ? original.slice(prefix[0].length) : original;
-      if (text) groups[prefix?.[1].toLowerCase()==='fix' || /^(?:fix|repair|resolve)\b/i.test(text) ? 'Fixes' : 'Improvements'].push(`- ${md(text)}`);
-    }
-    const sections = Object.entries(groups).filter(([,lines])=>lines.length).map(([label,lines])=>`#### ${label}\n${lines.join('\n')}`);
-    if (changes.length) sections.push(`#### Commits\n${changes.map(({sha,subject})=>`- [\`${sha.slice(0,7)}\`](${base}/commit/${sha}) — ${md(subject)}`).join('\n')}`);
-    const detailed = sections.join('\n\n');
-    const previous = plan.platforms[id];
-    const history = previous ? `${base}/compare/${previous.sourceSha}...${plan.sourceSha}` : `${base}/commits/${plan.sourceSha}`;
-    const content = !detailed || Buffer.byteLength(detailed)>24000 ? `[View the changes on GitHub](${history}).` : detailed;
-    return `### ${config.platforms[id].label} ${plan.version}\n\n${content}`;
-  });
-  const rows = ids.filter(id=>config.platforms[id] && platforms[id]).map(id => {
+  const sections = plan.selected.map(id => ({
+    label: config.platforms[id].label,
+    version: plan.version,
+    sourceSha: plan.sourceSha,
+    previousSha: plan.platforms[id]?.sourceSha,
+    commits: changeLog(cwd,config,id,plan),
+  }));
+  const downloads = ids.filter(id => config.platforms[id] && platforms[id]).map(id => {
     const {tag,version,download,checksum} = validateRecord(platforms[id]);
-    const url = `${base}/releases/download/${tag}`;
-    return `| ${config.platforms[id].label} | ${version} | [Download](${url}/${download})${checksum ? ` · [SHA-256](${url}/${checksum})` : ''} |`;
+    return { label: config.platforms[id].label, tag, version, download, checksum };
   });
-  return `## What's New\n\n${blocks.join('\n\n')}\n\n## Current Downloads\n\n| Platform | Version | Download |\n| --- | --- | --- |\n${rows.join('\n')}\n`;
+  return renderDescription({ repository, sections, downloads });
 }

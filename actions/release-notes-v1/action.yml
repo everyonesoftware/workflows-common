@@ -1,0 +1,14 @@
+name: Shared release notes renderer v1
+description: Expose the pinned renderer module for a caller-owned release publisher
+outputs:
+  module-path:
+    description: Absolute path of the shared JavaScript renderer
+    value: ${{ steps.locate.outputs.module-path }}
+runs:
+  using: composite
+  steps:
+    - id: locate
+      shell: bash
+      env:
+        MODULE_PATH: ${{ github.action_path }}/render.mjs
+      run: printf 'module-path=%s\n' "$MODULE_PATH" >> "$GITHUB_OUTPUT"
