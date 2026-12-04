@@ -11,6 +11,10 @@ on:
         description: Opt in to authenticated Android Common restores in the trusted Android build
         type: string
         default: ''
+      android-common-maven-mirror:
+        description: Public Maven mirror URL for Android Common in the trusted Android build
+        type: string
+        default: ''
     secrets:
       android-common-maven-token:
         required: false
@@ -97,6 +101,7 @@ jobs:
       artifact-path: ${{ needs.plan.outputs.android-path }}
       signing-enabled: true
       android-common-maven-user: ${{ inputs.android-common-maven-user }}
+      android-common-maven-mirror: ${{ inputs.android-common-maven-mirror }}
     secrets:
       android-common-maven-token: ${{ secrets.android-common-maven-token }}
       keystore-base64: ${{ secrets.keystore-base64 }}
