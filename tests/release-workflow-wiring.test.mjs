@@ -62,6 +62,14 @@ test('delegates both platform builds and restores the exact artifact names into 
   assert.match(step(release, 'Verify source and plan native releases'), /GH_TOKEN: \$\{\{ github\.event_name != 'pull_request' && github\.token \|\| '' \}\}/);
 });
 
+test('plan and publish check out full history at the event SHA', () => {
+  for (const mode of ['plan','publish']) {
+    const job = release.split(`\n  ${mode}:\n`)[1]?.split(/\n  \w+:/)[0];
+    assert.match(job,/uses: actions\/checkout@[^\n]+\n        with:\n          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: 0\n/);
+    assert.match(job,new RegExp(`uses: \\$/actions/release-v1\\n        with:\\n          mode: ${mode}\\n`));
+  }
+});
+
 test('the composite dispatches via environment only and preserves literal values', t => {
   const workspace = mkdtempSync(join(tmpdir(), 'release-composite-'));
   t.after(() => rmSync(workspace, { recursive: true, force: true }));

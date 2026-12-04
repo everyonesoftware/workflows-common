@@ -20,6 +20,12 @@ export function validateConfig(c) {
       !c.platforms || !Object.keys(c.platforms).length || Object.keys(c.platforms).some(k => !ids.includes(k))) {
     throw new Error('Invalid release configuration');
   }
+  if (c.versionSource !== undefined && c.versionSource !== 'git-commit-count') {
+    throw new Error('Invalid release versionSource; expected git-commit-count or no setting');
+  }
+  if (c.versionSource === 'git-commit-count' && c.versionOffset !== undefined && c.versionOffset !== 0) {
+    throw new Error('versionOffset must be zero or omitted with git-commit-count');
+  }
   for (const [id,p] of Object.entries(c.platforms)) {
     if (!p || !displayPattern.test(p.label ?? '') || !isPath(p.path) || !isPath(p.script) ||
         !p.script.endsWith(id === 'android' ? '.sh' : '.ps1') || !isPath(p.prepare) || !p.prepare.endsWith('.mjs') ||
@@ -57,8 +63,13 @@ export function buildPlan({cwd,config,head,runNumber,index,legacy={}}) {
   if (!shaPattern.test(head ?? '') || git(cwd,'rev-parse','HEAD').trim() !== head || git(cwd,'rev-parse','--is-shallow-repository').trim() !== 'false') {
     throw new Error('Release planning requires a full checkout of the exact source');
   }
-  if (!Number.isSafeInteger(runNumber) || runNumber < 1) throw new Error('Invalid workflow run number');
-  const version = `0.1.${runNumber+(config.versionOffset ?? 0)}`;
+  let version;
+  if (config.versionSource === 'git-commit-count') {
+    version = `0.1.${git(cwd,'rev-list','--count',head).trim()}`;
+  } else {
+    if (!Number.isSafeInteger(runNumber) || runNumber < 1) throw new Error('Invalid workflow run number');
+    version = `0.1.${runNumber+(config.versionOffset ?? 0)}`;
+  }
   if (!(numberOf(version) <= 65534)) throw new Error('Invalid release version');
   const platforms = {...legacy,...index.platforms};
   const selected = [];
