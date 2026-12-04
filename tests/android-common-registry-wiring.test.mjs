@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+
+const read = name => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+test('Android Common package credentials reach only the trusted signed Android build step', () => {
+    const build = read('build-android-v1.yml');
+    const signedStep = build.split('      - name: Run caller build with signing credentials')[1].split('\n      - ')[0];
+    assert.match(signedStep, /if: inputs\.signing-enabled && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)/);
+    assert.match(signedStep, /ANDROID_COMMON_MAVEN_TOKEN: \$\{\{ secrets\.android-common-maven-token \}\}/);
+    assert.equal((build.match(/secrets\.android-common-maven-token/g) ?? []).length, 1);
+    const release = read('release-v1.yml');
+    const android = release.split('\n  android:\n')[1].split('\n  windows:\n')[0];
+    assert.match(android, /if: github\.event_name != 'pull_request'/);
+    assert.match(android, /android-common-maven-token: \$\{\{ secrets\.android-common-maven-token \}\}/);
+    assert.equal((release.match(/secrets\.android-common-maven-token/g) ?? []).length, 1);
+});

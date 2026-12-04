@@ -23,7 +23,13 @@ on:
         description: Provide signing credentials to the caller script
         type: boolean
         default: false
+      android-common-maven-user:
+        description: Opt in to authenticated Android Common restores in the trusted signed build
+        type: string
+        default: ''
     secrets:
+      android-common-maven-token:
+        required: false
       keystore-base64:
         required: false
       keystore-password:
@@ -78,6 +84,9 @@ jobs:
         if: inputs.signing-enabled && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         shell: bash
         env:
+          ANDROID_COMMON_MAVEN_CI: ${{ inputs.android-common-maven-user != '' }}
+          ANDROID_COMMON_MAVEN_USER: ${{ inputs.android-common-maven-user }}
+          ANDROID_COMMON_MAVEN_TOKEN: ${{ secrets.android-common-maven-token }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.keystore-base64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.keystore-password }}
           RELEASE_KEY_ALIAS: ${{ secrets.key-alias }}

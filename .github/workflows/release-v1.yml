@@ -7,7 +7,13 @@ on:
         description: Workspace-relative release configuration file
         type: string
         default: .github/release.json
+      android-common-maven-user:
+        description: Opt in to authenticated Android Common restores in the trusted Android build
+        type: string
+        default: ''
     secrets:
+      android-common-maven-token:
+        required: false
       keystore-base64:
         required: false
       keystore-password:
@@ -90,7 +96,9 @@ jobs:
       artifact-name: release-android-${{ github.sha }}
       artifact-path: ${{ needs.plan.outputs.android-path }}
       signing-enabled: true
+      android-common-maven-user: ${{ inputs.android-common-maven-user }}
     secrets:
+      android-common-maven-token: ${{ secrets.android-common-maven-token }}
       keystore-base64: ${{ secrets.keystore-base64 }}
       keystore-password: ${{ secrets.keystore-password }}
       key-alias: ${{ secrets.key-alias }}
