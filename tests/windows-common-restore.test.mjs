@@ -11,6 +11,8 @@ test('only the trusted Windows job opts into scoped package credentials', () => 
   assert.match(release, /uses: \$\/\.github\/workflows\/build-windows-v1\.yml\s+permissions:\s+contents: read\s+packages: read/);
   assert.match(release, /windows-common-projects: \$\{\{ inputs\.windows-common-projects \}\}/);
   const windows = read('.github/workflows/build-windows-v1.yml');
+  const validation = read('.github/workflows/validate.yml');
+  assert.match(validation, /uses: \$\/\.github\/workflows\/build-windows-v1\.yml\s+permissions:\s+contents: read\s+packages: read/);
   assert.match(windows, /Require a trusted ref[^\n]*\s+if:[^\n]*windows-common-projects/);
   assert.match(windows, /uses: \$\/actions\/restore-windows-common-v1\s+if: inputs\.windows-common-projects != ''\s+with:\s+projects: [^\n]+\s+token: \$\{\{ github\.token \}\}/);
 });
