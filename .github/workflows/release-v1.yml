@@ -15,6 +15,10 @@ on:
         description: Public Maven mirror URL for Android Common in the trusted Android build
         type: string
         default: ''
+      windows-common-projects:
+        description: Semicolon-separated WindowsCommon consumer projects for trusted GitHub Packages restore
+        type: string
+        default: ''
     secrets:
       android-common-maven-token:
         required: false
@@ -115,6 +119,7 @@ jobs:
     uses: $/.github/workflows/build-windows-v1.yml
     permissions:
       contents: read
+      packages: read
     with:
       build-script: ${{ needs.plan.outputs.windows-script }}
       version: ${{ needs.plan.outputs.version }}
@@ -122,6 +127,7 @@ jobs:
       artifact-path: ${{ needs.plan.outputs.windows-path }}
       evidence-path: ${{ needs.plan.outputs.windows-evidence }}
       read-publications: true
+      windows-common-projects: ${{ inputs.windows-common-projects }}
 
   publish:
     needs: [plan, android, windows]

@@ -1,0 +1,17 @@
+name: Restore WindowsCommon from GitHub Packages v1
+description: Populate the job's isolated NuGet cache with the exact WindowsCommon pin
+inputs:
+  projects:
+    description: Semicolon-separated project files with the exact WindowsCommon pin
+    required: true
+  token:
+    description: Calling repository GITHUB_TOKEN with packages read permission
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        COMMON_PROJECTS: ${{ inputs.projects }}
+        COMMON_TOKEN: ${{ inputs.token }}
+      run: '& (Join-Path $env:GITHUB_ACTION_PATH "restore.ps1")'

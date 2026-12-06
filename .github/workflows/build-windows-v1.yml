@@ -27,9 +27,14 @@ on:
         description: Make the read-only repository token available to the trusted build script
         type: boolean
         default: false
+      windows-common-projects:
+        description: Semicolon-separated WindowsCommon consumer projects for trusted GitHub Packages restore
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   build:
@@ -42,7 +47,7 @@ jobs:
       RELEASE_EVIDENCE_DIR: ${{ inputs.evidence-path }}
     steps:
       - name: Require a trusted ref for reading publications
-        if: inputs.read-publications
+        if: inputs.read-publications || inputs.windows-common-projects != ''
         shell: pwsh
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -69,6 +74,11 @@ jobs:
           artifact-name: ${{ inputs.artifact-name }}
           artifact-path: ${{ inputs.artifact-path }}
       - uses: $/actions/setup-native-dotnet-v1
+      - uses: $/actions/restore-windows-common-v1
+        if: inputs.windows-common-projects != ''
+        with:
+          projects: ${{ inputs.windows-common-projects }}
+          token: ${{ github.token }}
       - name: Run caller build
         if: '!inputs.read-publications'
         shell: pwsh
