@@ -81,19 +81,55 @@ for (const [name, mutate, error] of [
 function publication(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'shared-publish-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tag = options.tv ? 'v0.1.10' : 'v1.2.3';
   const name = 'setup.exe', bytes = Buffer.from('installer bytes');
   const path = join(dir, name);
   writeFileSync(path, bytes);
   const platforms = { windows: { version: '1.2.3', sourceSha, tag, download: name } };
-  const title = 'Release title', body = `Download: ${link(tag, name)}\n`;
+  const files = [path], historical = new Map();
+
+  const oldRelease = release(options.tv ? 'v0.1.8' : 'v1.2.2', 7);
+  if (options.tv) {
+    files.length = 0;
+    const oldSha = 'b'.repeat(40);
+    const android = { version: '0.1.7', tag: 'v0.1.7-android', sourceSha: oldSha, download: 'phone.apk', checksum: 'phone.apk.sha256' };
+    const windows = { version: '0.1.8', tag: oldRelease.tag_name, sourceSha: oldSha, download: name };
+    Object.assign(platforms, { android, windows });
+    for (const [{ tag, download }, releaseId, assetId, sidecar, sidecarBytes] of [
+      [android, 6, 31, android.checksum, Buffer.from(`${hash(Buffer.from(android.download))}  ${android.download}\n`)],
+      [windows, 7, 33, indexName, Buffer.from(JSON.stringify({ schema: 1, tag: windows.tag, sourceSha: oldSha, platforms }))],
+    ]) {
+      historical.set(`${root}/releases/tags/${tag}`, release(tag, releaseId));
+      historical.set(`${root}/git/ref/tags/${tag}`, { ref: `refs/tags/${tag}`, object: { type: 'commit', sha: oldSha } });
+      historical.set(`${root}/releases/${releaseId}/assets?per_page=100&page=1`, [
+        asset(tag, download, assetId, Buffer.from(download)), asset(tag, sidecar, assetId + 1, sidecarBytes),
+      ]);
+      historical.set(`${root}/releases/assets/${assetId + 1}`, sidecarBytes);
+    }
+    const stage = (assetName, payload) => {
+      writeFileSync(join(dir, assetName), payload);
+      files.push(join(dir, assetName));
+    };
+    for (const [id, download] of [['android-tv', 'tv.apk'], ...(options.tv === 'combined' ? [['android', 'phone.apk']] : [])]) {
+      const apk = Buffer.from(`signed fixture ${id}`), checksum = `${download}.sha256`;
+      stage(download, apk);
+      stage(checksum, `${hash(apk)}  ${download}\n`);
+      stage(`build.${id}.json`, JSON.stringify({ sourceSha, tag }));
+      platforms[id] = { version: '0.1.10', sourceSha, tag, download, checksum };
+    }
+  }
+  const title = 'Release title', body = `Download: ${link(tag, options.tv ? 'tv.apk' : name)}\n`;
   const current = { ...release(tag, 8), draft: true, name: title, body, target_commitish: sourceSha,
     html_url: `https://github.com/${repository}/releases/tag/${tag}` };
-  const oldRelease = release('v1.2.2', 7);
   const assets = new Map(), downloads = new Set(), events = [];
   let created = !!options.resume, promoted = false;
   if (options.resume) assets.set(name, { id: 21, bytes });
   const transport = ({ endpoint, method, binary, output, input, contentType }) => {
     assert.ok(!input || input !== '-');
+    if (historical.has(endpoint)) {
+      assert.equal(method, 'GET');
+      return historical.get(endpoint);
+    }
     if (method === 'POST' || method === 'PATCH') events.push(method + ' ' + endpoint);
     if (endpoint === 'graphql') {
       assert.equal(method, 'POST');
@@ -125,7 +161,7 @@ function publication(t, options = {}) {
     }
     if (endpoint === `${root}/releases/8`) {
       if (method === 'PATCH') {
-        assert.equal(assets.size, 2);
+        assert.equal(assets.size, files.length + 1);
         assert.deepEqual([...downloads].sort(), [...assets.values()].map(a => a.id).sort());
         assert.deepEqual(JSON.parse(readFileSync(input)), { draft: false, prerelease: false, make_latest: 'true' });
         current.draft = false;
@@ -157,7 +193,7 @@ function publication(t, options = {}) {
     }
     assert.fail(`Unexpected request: ${method} ${endpoint}`);
   };
-  const args = { repository, tag, sourceSha, title, body, files: [path], platforms,
+  const args = { repository, tag, sourceSha, title, body, files, platforms,
     baselineReleaseId: 7, branch: 'main', transport };
   return { args, assets, events, promoted: () => promoted };
 }
@@ -171,6 +207,23 @@ test('stages and verifies draft assets by ID before promotion, then verifies pub
   assert.equal(publish(args)?.releaseId, 8);
   assert.deepEqual(events, []);
 });
+
+for (const tv of ['only', 'combined']) {
+  test(`promotes a full ${tv === 'only' ? 'TV-only' : 'combined phone and TV'} release with a verified index`, t => {
+    const { args, assets, promoted } = publication(t, { tv });
+    const result = publish(args);
+    assert.equal(promoted(), true);
+    assert.equal(result.tag, 'v0.1.10');
+    assert.equal(result.platforms.windows.tag, 'v0.1.8');
+    assert.equal(result.platforms.android.tag, tv === 'only' ? 'v0.1.7-android' : result.tag);
+    assert.equal(result.platforms['android-tv'].tag, result.tag);
+    assert.deepEqual([...assets.keys()], [
+      'tv.apk', 'tv.apk.sha256', 'build.android-tv.json',
+      ...(tv === 'combined' ? ['phone.apk', 'phone.apk.sha256', 'build.android.json'] : []), indexName,
+    ]);
+    assert.deepEqual(discoverIndex(args), { releaseId: 8, platforms: args.platforms });
+  });
+}
 
 test('resumes a matching pending-tag draft without overwriting the existing asset', t => {
   const { args, events } = publication(t, { resume: true });

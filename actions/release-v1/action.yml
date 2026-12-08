@@ -18,6 +18,9 @@ outputs:
   android:
     description: Whether an Android build is selected (true or false).
     value: ${{ steps.release.outputs.android }}
+  android-tv:
+    description: Whether an Android TV build is selected (true or false).
+    value: ${{ steps.release.outputs.android-tv }}
   windows:
     description: Whether a Windows build is selected (true or false).
     value: ${{ steps.release.outputs.windows }}
@@ -30,6 +33,12 @@ outputs:
   android-path:
     description: Caller Android build staging directory.
     value: ${{ steps.release.outputs.android-path }}
+  android-tv-script:
+    description: Caller Android TV build script path.
+    value: ${{ steps.release.outputs.android-tv-script }}
+  android-tv-path:
+    description: Caller Android TV build staging directory.
+    value: ${{ steps.release.outputs.android-tv-path }}
   windows-script:
     description: Caller Windows build script path.
     value: ${{ steps.release.outputs.windows-script }}

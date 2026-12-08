@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { createContext, Script } from 'node:vm';
 
 const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const release = source('.github/workflows/release-v1.yml');
@@ -18,39 +18,56 @@ const blockRun = (workflow, name) => {
 };
 
 test('publication needs a successful plan and every selected build, and never runs on cancellation', () => {
-  const condition = release.match(/^  publish:\n    needs: \[plan, android, windows\]\n(?:    #[^\n]*\n)*    if: >-\n((?:      [^\n]*\n)+)/m)?.[1].trim();
+  const condition = release.match(/^  publish:\n    needs: \[plan, android, android-tv, windows\]\n(?:    #[^\n]*\n)*    if: >-\n((?:      [^\n]*\n)+)/m)?.[1].trim();
   assert.ok(condition);
   // Restricted to the shared operator subset here, with Actions outputs as strings.
   assert.match(condition, /!cancelled\(\)/);
+  const evaluate = new Script(condition);
+  const context = createContext({});
   const results = ['skipped', 'success', 'failure', 'cancelled'];
   const selections = ['false', 'true', '', 'invalid'];
-  for (const plan of results) for (const android of results) for (const windows of results) {
-    for (const a of selections) for (const w of selections) for (const cancelled of [false, true]) {
-      const needs = { plan: { result: plan, outputs: { android: a, windows: w } }, android: { result: android }, windows: { result: windows } };
-      const expected = !cancelled && plan === 'success' && (a === 'true' || w === 'true') &&
-        { true: 'success', false: 'skipped' }[a] === android && { true: 'success', false: 'skipped' }[w] === windows;
-      assert.equal(runInNewContext(condition, { needs, cancelled: () => cancelled, github: { event_name: 'push' } }), expected, JSON.stringify({ needs, cancelled }));
+  for (const plan of results) for (const android of results) for (const tv of results) for (const windows of results) {
+    for (const a of selections) for (const t of selections) for (const w of selections) for (const cancelled of [false, true]) {
+      const needs = { plan: { result: plan, outputs: { android: a, 'android-tv': t, windows: w } },
+        android: { result: android }, 'android-tv': { result: tv }, windows: { result: windows } };
+      const expected = !cancelled && plan === 'success' && [a,t,w].includes('true') &&
+        [a,t,w].every((selected, i) => ({ true: 'success', false: 'skipped' })[selected] === [android,tv,windows][i]);
+      Object.assign(context,{ needs, cancelled: () => cancelled, github: { event_name: 'push' } });
+      assert.equal(evaluate.runInContext(context), expected, JSON.stringify({ needs, cancelled }));
     }
   }
-  const needs = { plan: { result: 'success', outputs: { android: 'true', windows: 'true' } }, android: { result: 'success' }, windows: { result: 'success' } };
-  assert.equal(runInNewContext(condition, { needs, cancelled: () => false, github: { event_name: 'pull_request' } }), false);
+  Object.assign(context,{ needs: { plan: { result: 'success', outputs: { android: 'true', 'android-tv': 'true', windows: 'true' } },
+    android: { result: 'success' }, 'android-tv': { result: 'success' }, windows: { result: 'success' } },
+    cancelled: () => false, github: { event_name: 'pull_request' } });
+  assert.equal(evaluate.runInContext(context), false);
 });
 
-test('delegates both platform builds and restores the exact artifact names into separate directories', () => {
+test('delegates selected builds and restores the exact artifact names into separate directories', () => {
   assert.match(release, /^concurrency:\n  group: .*'pull_request'.*'native-release-v1-pr-\{0\}', github\.run_id.*'native-release-v1-\{0\}', github\.repository.*\n  queue: max\n  cancel-in-progress: false/m);
   assert.match(release, /    concurrency:\n      group: native-release-v1-writer-\$\{\{ github\.repository \}\}\n      queue: max\n      cancel-in-progress: false/);
-  for (const platform of ['android', 'windows']) {
-    const job = release.split(`\n  ${platform}:\n`)[1]?.split(/\n  \w+:/)[0];
-    const download = step(release, `Download ${platform === 'android' ? 'Android' : 'Windows'} build`);
+  for (const [platform,label,build] of [['android','Android','android'], ['android-tv','Android TV','android'], ['windows','Windows','windows']]) {
+    const job = release.split(`\n  ${platform}:\n`)[1]?.split(/\n  [\w-]+:/)[0];
+    const download = step(release, `Download ${label} build`);
     const artifact = `release-${platform}-\${{ github.sha }}`;
-    assert.ok(job?.includes(`uses: $/.github/workflows/build-${platform}-v1.yml`));
+    assert.ok(job?.includes(`uses: $/.github/workflows/build-${build}-v1.yml`));
     assert.ok(job.includes("github.event_name != 'pull_request'"));
     assert.ok(job.includes(`needs.plan.outputs.${platform} == 'true'`));
     assert.ok(job.includes(`artifact-name: ${artifact}`));
+    assert.ok(job.includes(`build-script: \${{ needs.plan.outputs.${platform}-script }}`));
+    assert.ok(job.includes(`artifact-path: \${{ needs.plan.outputs.${platform}-path }}`));
+    assert.ok(download?.includes(`if: needs.plan.outputs.${platform} == 'true'`));
     assert.ok(download?.includes(`name: ${artifact}`));
     assert.ok(download.includes(`path: \${{ steps.artifacts.outputs.directory }}/${platform}`));
     assert.ok(download.includes('uses: $/actions/restore-native-artifact-v1'));
   }
+  for (const key of ['android-tv','android-tv-script','android-tv-path']) {
+    assert.ok(release.includes(`${key}: \${{ steps.release.outputs.${key} }}`));
+    assert.match(action,new RegExp(`  ${key}:\\n    description: [^\\n]+\\n    value: \\$\\{\\{ steps\\.release\\.outputs\\.${key} \\}\\}`));
+  }
+  for (const secret of ['keystore-base64','keystore-password','key-alias','key-password']) {
+    assert.ok(release.split('\n  android-tv:\n')[1]?.split(/\n  [\w-]+:/)[0].includes(`${secret}: \${{ secrets.${secret} }}`));
+  }
+  assert.match(step(release,'Install Android verification tools'),/if: needs\.plan\.outputs\.android == 'true' \|\| needs\.plan\.outputs\.android-tv == 'true'/);
   const restore = source('actions/restore-native-artifact-v1/action.yml');
   assert.match(restore, /name: \$\{\{ inputs.name \}\}\n\s+path: \$\{\{ inputs.path \}\}\n\s+digest-mismatch: error/);
   assert.doesNotMatch(restore, /run-id:|github-token:|pattern:/);

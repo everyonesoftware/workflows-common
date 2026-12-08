@@ -32,6 +32,58 @@ const record = (sourceSha, platform, n) => ({sourceSha,version:`0.1.${n}`,tag:`v
 const repository = 'example/sample';
 const commitCountConfig = {...config, versionSource:'git-commit-count'};
 const emptyIndex = {releaseId:null, platforms:{}};
+const tvConfig = {...config, androidOnlyTagSuffix:'-android', platforms:{...config.platforms,
+  'android-tv':{label:'Android TV (Leanback)', inputs:['apps/android-tv/'], script:'scripts/android-tv.sh',
+    path:'artifacts/android-tv-ci', prepare:'scripts/prepare-tv.mjs'},
+}};
+
+test('first TV publication keeps phone and Windows downloads at their original tags', t => {
+  const h = history(t);
+  const base = h.commit('apps/android/a','feat: original phone app');
+  const android = {...record(base,'phone',7), tag:'v0.1.7-android'};
+  const windows = record(base,'windows',8);
+  const head = h.commit('apps/android-tv/a','feat(tv): add D-pad navigation');
+  const plan = buildPlan({cwd:h.cwd,config:tvConfig,head,runNumber:9,index:{releaseId:123,platforms:{android,windows}}});
+  assert.deepEqual(plan.selected,['android-tv']);
+  assert.equal(plan.tag,'v0.1.9');
+  assert.deepEqual(plan.platforms,{android,windows});
+  const tv = {...record(head,'tv',9), tag:plan.tag, download:'tv.apk', checksum:'tv.apk.sha256'};
+  const notes = renderNotes({repository,config:tvConfig,plan,cwd:h.cwd,platforms:{android,windows,'android-tv':tv}});
+  assert.match(notes,/### Android TV \(Leanback\) 0\.1\.9\b/);
+  assert.match(notes,/add D-pad navigation/);
+  assert.doesNotMatch(notes,/### (?:Android 0\.|Windows )|original phone app/);
+  for (const link of ['v0.1.7-android/phone-7.zip','v0.1.8/windows-8.zip','v0.1.9/tv.apk','v0.1.9/tv.apk.sha256']) {
+    assert.ok(notes.includes(`/releases/download/${link}`),link);
+  }
+});
+
+test('phone-only keeps its legacy suffix and a combined phone and TV release has independent notes', t => {
+  const h = history(t);
+  const base = h.commit('apps/windows/a','feat: original Windows app');
+  const android = {...record(base,'phone',7),tag:'v0.1.7-android'};
+  const windows = record(base,'windows',8);
+  const tvBase = h.commit('apps/android-tv/a','feat(tv): initial TV release');
+  const tv = record(tvBase,'tv',9);
+  const index = {releaseId:124,platforms:{android,windows,'android-tv':tv}};
+  const planAt = head => buildPlan({cwd:h.cwd,config:tvConfig,head,runNumber:10,index});
+  const phoneHead = h.commit('apps/android/a','feat(android): add phone shortcuts');
+  const phoneOnly = planAt(phoneHead);
+  assert.deepEqual(phoneOnly.selected,['android']);
+  assert.equal(phoneOnly.tag,'v0.1.10-android');
+  const head = h.commit('apps/android-tv/a','fix(tv): restore focus');
+  const combined = planAt(head);
+  assert.deepEqual(combined.selected,['android','android-tv']);
+  assert.equal(combined.tag,'v0.1.10');
+  const notes = renderNotes({repository,config:tvConfig,plan:combined,cwd:h.cwd,platforms:{
+    android:record(head,'phone',10), 'android-tv':record(head,'tv',10), windows,
+  }});
+  const [phoneNotes,tvNotes] = notes.split('### Android TV (Leanback) 0.1.10');
+  assert.match(phoneNotes,/### Android 0\.1\.10\b[\s\S]*add phone shortcuts/);
+  assert.doesNotMatch(phoneNotes,/restore focus/);
+  assert.match(tvNotes,/restore focus/);
+  assert.doesNotMatch(tvNotes,/add phone shortcuts|initial TV release|### Windows/);
+  assert.match(tvNotes,/v0\.1\.8\/windows-8\.zip/);
+});
 
 function mergedHistory(t) {
   const h = history(t);
@@ -137,6 +189,7 @@ test('publish recomputes the commit-count plan before preparing artifacts', t =>
   assert.match(verified.stdout,/^verified-fixture\s*$/);
   const planned = run('plan');
   assert.equal(planned.status,0,planned.stderr);
+  assert.match(readFileSync(output,'utf8'),/^android-tv=false\r?$/m);
   const plan = JSON.parse(readFileSync(output,'utf8').match(/^plan=(.*)$/m)[1]);
   assert.equal(plan.version,'0.1.5');
   const publish = plan => run('publish',{
@@ -149,6 +202,33 @@ test('publish recomputes the commit-count plan before preparing artifacts', t =>
   assert.notEqual(accepted.status,0);
   assert.match(accepted.stderr,/status: 42/);
   assert.ok(accepted.stderr.includes(JSON.stringify([plan.version,head,plan.tag])),accepted.stderr);
+
+  const tv = tvConfig.platforms['android-tv'];
+  writeFileSync(join(cwd,'.github/release.json'),JSON.stringify({...commitCountConfig,platforms:{'android-tv':tv}}));
+  writeFileSync(join(cwd,'scripts/prepare-tv.mjs'),"console.error(JSON.stringify(process.argv.slice(2))); process.exit(43);\n");
+  mkdirSync(join(cwd,'artifacts/android-tv'));
+  writeFileSync(output,'');
+  const plannedTv = run('plan');
+  assert.equal(plannedTv.status,0,plannedTv.stderr);
+  const outputs = Object.fromEntries(readFileSync(output,'utf8').trimEnd().split(/\r?\n/).map(line => {
+    const separator = line.indexOf('=');
+    return [line.slice(0,separator),line.slice(separator+1)];
+  }));
+  assert.equal(outputs.android,'false');
+  assert.equal(outputs.windows,'false');
+  assert.equal(outputs['android-tv'],'true');
+  assert.equal(outputs['android-tv-script'],'scripts/android-tv.sh');
+  assert.equal(outputs['android-tv-path'],'artifacts/android-tv-ci');
+  const tvPlan = JSON.parse(outputs.plan);
+  assert.deepEqual(tvPlan.selected,['android-tv']);
+  assert.equal(tvPlan.tag,'v0.1.5');
+  const tvPublish = publish(tvPlan);
+  assert.notEqual(tvPublish.status,0);
+  assert.match(tvPublish.stderr,/status: 43/);
+  const [input, target, ...args] = JSON.parse(tvPublish.stderr.split(/\r?\n/)[0]);
+  assert.equal(input,realpathSync(join(cwd,'artifacts/android-tv')));
+  assert.equal(target.split(/[\\/]/).at(-1),'android-tv');
+  assert.deepEqual(args,[tvPlan.version,head,tvPlan.tag]);
 });
 
 test('uses independent publication baselines and renders only changed platform notes', t => {

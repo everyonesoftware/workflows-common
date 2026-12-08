@@ -55,10 +55,13 @@ jobs:
     outputs:
       plan: ${{ steps.release.outputs.plan }}
       android: ${{ steps.release.outputs.android }}
+      android-tv: ${{ steps.release.outputs.android-tv }}
       windows: ${{ steps.release.outputs.windows }}
       version: ${{ steps.release.outputs.version }}
       android-script: ${{ steps.release.outputs.android-script }}
       android-path: ${{ steps.release.outputs.android-path }}
+      android-tv-script: ${{ steps.release.outputs.android-tv-script }}
+      android-tv-path: ${{ steps.release.outputs.android-tv-path }}
       windows-script: ${{ steps.release.outputs.windows-script }}
       windows-path: ${{ steps.release.outputs.windows-path }}
       windows-evidence: ${{ steps.release.outputs.windows-evidence }}
@@ -113,6 +116,27 @@ jobs:
       key-alias: ${{ secrets.key-alias }}
       key-password: ${{ secrets.key-password }}
 
+  android-tv:
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.plan.outputs.android-tv == 'true'
+    uses: $/.github/workflows/build-android-v1.yml
+    permissions:
+      contents: read
+    with:
+      build-script: ${{ needs.plan.outputs.android-tv-script }}
+      version: ${{ needs.plan.outputs.version }}
+      artifact-name: release-android-tv-${{ github.sha }}
+      artifact-path: ${{ needs.plan.outputs.android-tv-path }}
+      signing-enabled: true
+      android-common-maven-user: ${{ inputs.android-common-maven-user }}
+      android-common-maven-mirror: ${{ inputs.android-common-maven-mirror }}
+    secrets:
+      android-common-maven-token: ${{ secrets.android-common-maven-token }}
+      keystore-base64: ${{ secrets.keystore-base64 }}
+      keystore-password: ${{ secrets.keystore-password }}
+      key-alias: ${{ secrets.key-alias }}
+      key-password: ${{ secrets.key-password }}
+
   windows:
     needs: plan
     if: github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.plan.outputs.windows == 'true'
@@ -130,15 +154,17 @@ jobs:
       windows-common-projects: ${{ inputs.windows-common-projects }}
 
   publish:
-    needs: [plan, android, windows]
+    needs: [plan, android, android-tv, windows]
     # The status function makes unselected (skipped) builds acceptable, not failed selected builds.
     if: >-
       !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' &&
       ((needs.plan.outputs.android == 'true' && needs.android.result == 'success') ||
        (needs.plan.outputs.android == 'false' && needs.android.result == 'skipped')) &&
+      ((needs.plan.outputs['android-tv'] == 'true' && needs['android-tv'].result == 'success') ||
+       (needs.plan.outputs['android-tv'] == 'false' && needs['android-tv'].result == 'skipped')) &&
       ((needs.plan.outputs.windows == 'true' && needs.windows.result == 'success') ||
        (needs.plan.outputs.windows == 'false' && needs.windows.result == 'skipped')) &&
-      (needs.plan.outputs.android == 'true' || needs.plan.outputs.windows == 'true')
+      (needs.plan.outputs.android == 'true' || needs.plan.outputs['android-tv'] == 'true' || needs.plan.outputs.windows == 'true')
     concurrency:
       group: native-release-v1-writer-${{ github.repository }}
       queue: max
@@ -169,6 +195,12 @@ jobs:
         with:
           name: release-android-${{ github.sha }}
           path: ${{ steps.artifacts.outputs.directory }}/android
+      - name: Download Android TV build
+        if: needs.plan.outputs.android-tv == 'true'
+        uses: $/actions/restore-native-artifact-v1
+        with:
+          name: release-android-tv-${{ github.sha }}
+          path: ${{ steps.artifacts.outputs.directory }}/android-tv
       - name: Download Windows build
         if: needs.plan.outputs.windows == 'true'
         uses: $/actions/restore-native-artifact-v1
@@ -176,7 +208,7 @@ jobs:
           name: release-windows-${{ github.sha }}
           path: ${{ steps.artifacts.outputs.directory }}/windows
       - name: Install Android verification tools
-        if: needs.plan.outputs.android == 'true'
+        if: needs.plan.outputs.android == 'true' || needs.plan.outputs.android-tv == 'true'
         shell: bash
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
       - name: Verify packages and publish the full release

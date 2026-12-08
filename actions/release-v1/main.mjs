@@ -3,7 +3,7 @@ import { appendFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, real
 import { join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
-import { buildPlan, isAsset, isPath, renderNotes, validateConfig, validateRecord } from './policy.mjs';
+import { buildPlan, isAsset, isPath, platformIds, renderNotes, validateConfig, validateRecord } from './policy.mjs';
 import { discoverIndex, publish } from './publish.mjs';
 
 const cwd = realpathSync(process.cwd());
@@ -40,7 +40,7 @@ if (mode === 'plan') {
   }
   const plan = buildPlan({cwd,config,head,runNumber,index:current,legacy});
   const outputs = {plan:JSON.stringify(plan),version:plan.version};
-  for (const id of ['android','windows']) {
+  for (const id of platformIds) {
     outputs[id] = String(plan.selected.includes(id));
     if (config.platforms[id]) {
       outputs[`${id}-script`] = config.platforms[id].script;

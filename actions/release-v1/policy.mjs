@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { renderDescription } from '../release-notes-v1/render.mjs';
 
-const ids = ['android', 'windows'];
+export const platformIds = ['android', 'android-tv', 'windows'];
 const shaPattern = /^[0-9a-f]{40}$/;
 const versionPattern = /^0\.1\.([1-9]\d{0,4})$/;
 const assetPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,179}$/;
@@ -17,7 +17,7 @@ export function validateConfig(c) {
       !list(c.sharedInputs ?? []) || !list(c.ignoredInputs ?? []) ||
       ![undefined, '-android'].includes(c.androidOnlyTagSuffix) ||
       !Number.isSafeInteger(c.versionOffset ?? 0) || (c.versionOffset ?? 0) < 0 ||
-      !c.platforms || !Object.keys(c.platforms).length || Object.keys(c.platforms).some(k => !ids.includes(k))) {
+      !c.platforms || !Object.keys(c.platforms).length || Object.keys(c.platforms).some(k => !platformIds.includes(k))) {
     throw new Error('Invalid release configuration');
   }
   if (c.versionSource !== undefined && c.versionSource !== 'git-commit-count') {
@@ -28,7 +28,7 @@ export function validateConfig(c) {
   }
   for (const [id,p] of Object.entries(c.platforms)) {
     if (!p || !displayPattern.test(p.label ?? '') || !isPath(p.path) || !isPath(p.script) ||
-        !p.script.endsWith(id === 'android' ? '.sh' : '.ps1') || !isPath(p.prepare) || !p.prepare.endsWith('.mjs') ||
+        !p.script.endsWith(id === 'windows' ? '.ps1' : '.sh') || !isPath(p.prepare) || !p.prepare.endsWith('.mjs') ||
         (p.baseline !== undefined && (!isPath(p.baseline) || !p.baseline.endsWith('.mjs'))) ||
         (p.evidencePath !== undefined && (id !== 'windows' || !isPath(p.evidencePath))) || !list(p.inputs)) {
       throw new Error(`Invalid ${id} release configuration`);
@@ -73,7 +73,7 @@ export function buildPlan({cwd,config,head,runNumber,index,legacy={}}) {
   if (!(numberOf(version) <= 65534)) throw new Error('Invalid release version');
   const platforms = {...legacy,...index.platforms};
   const selected = [];
-  for (const id of ids.filter(id => config.platforms[id])) {
+  for (const id of platformIds.filter(id => config.platforms[id])) {
     const previous = platforms[id];
     if (previous) validateRecord(previous);
     if (previous) git(cwd,'merge-base','--is-ancestor',previous.sourceSha,head);
@@ -103,7 +103,7 @@ export function renderNotes({repository,config,plan,platforms,cwd=process.cwd()}
     previousSha: plan.platforms[id]?.sourceSha,
     commits: changeLog(cwd,config,id,plan),
   }));
-  const downloads = ids.filter(id => config.platforms[id] && platforms[id]).map(id => {
+  const downloads = platformIds.filter(id => config.platforms[id] && platforms[id]).map(id => {
     const {tag,version,download,checksum} = validateRecord(platforms[id]);
     return { label: config.platforms[id].label, tag, version, download, checksum };
   });

@@ -13,10 +13,15 @@ test('Android Common package credentials reach only the trusted signed Android b
     assert.match(signedStep, /ANDROID_COMMON_MAVEN_MIRROR: \$\{\{ inputs\.android-common-maven-mirror \}\}/);
     assert.equal((build.match(/ANDROID_COMMON_MAVEN_MIRROR:/g) ?? []).length, 1);
     const release = read('release-v1.yml');
-    const android = release.split('\n  android:\n')[1].split('\n  windows:\n')[0];
-    assert.match(android, /if: github\.event_name != 'pull_request'/);
-    assert.match(android, /android-common-maven-token: \$\{\{ secrets\.android-common-maven-token \}\}/);
-    assert.equal((release.match(/secrets\.android-common-maven-token/g) ?? []).length, 1);
-    assert.match(android, /android-common-maven-mirror: \$\{\{ inputs\.android-common-maven-mirror \}\}/);
-    assert.equal((release.match(/inputs\.android-common-maven-mirror/g) ?? []).length, 1);
+    const platforms = ['android', 'android-tv'];
+    for (const platform of platforms) {
+        const job = release.split(`\n  ${platform}:\n`)[1].split(/\n  [\w-]+:/)[0];
+        assert.match(job, /if: github\.event_name != 'pull_request'/);
+        assert.match(job, /signing-enabled: true/);
+        assert.match(job, /android-common-maven-token: \$\{\{ secrets\.android-common-maven-token \}\}/);
+        assert.match(job, /android-common-maven-user: \$\{\{ inputs\.android-common-maven-user \}\}/);
+        assert.match(job, /android-common-maven-mirror: \$\{\{ inputs\.android-common-maven-mirror \}\}/);
+    }
+    assert.equal((release.match(/secrets\.android-common-maven-token/g) ?? []).length, platforms.length);
+    assert.equal((release.match(/inputs\.android-common-maven-mirror/g) ?? []).length, platforms.length);
 });
