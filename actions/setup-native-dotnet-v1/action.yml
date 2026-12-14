@@ -7,7 +7,74 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check for a compatible installed .NET SDK
+      id: installed-sdk
+      if: inputs.global-json-file == 'global.json'
+      shell: pwsh
+      working-directory: ${{ github.workspace }}
+      run: |
+        if (-not (Test-Path -LiteralPath 'global.json' -PathType Leaf)) {
+          exit 0
+        }
+        function Test-UniqueJsonKeys([System.Text.Json.JsonElement] $element) {
+          if ($element.ValueKind -eq [System.Text.Json.JsonValueKind]::Object) {
+            $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($property in $element.EnumerateObject()) {
+              if (-not $names.Add($property.Name) -or -not (Test-UniqueJsonKeys $property.Value)) { return $false }
+            }
+          } elseif ($element.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) {
+            foreach ($item in $element.EnumerateArray()) {
+              if (-not (Test-UniqueJsonKeys $item)) { return $false }
+            }
+          }
+          return $true
+        }
+        try {
+          $json = Get-Content -LiteralPath 'global.json' -Raw -ErrorAction Stop
+          $document = [System.Text.Json.JsonDocument]::Parse($json, [System.Text.Json.JsonDocumentOptions]::new())
+          try {
+            # ConvertFrom-Json collapses duplicate keys. Check the raw policy first.
+            if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object -or
+                -not (Test-UniqueJsonKeys $document.RootElement)) {
+              throw 'Ambiguous SDK policy.'
+            }
+          } finally { $document.Dispose() }
+          $policy = ConvertFrom-Json -InputObject $json -AsHashtable -ErrorAction Stop
+        } catch {
+          'global-json-file=global.json' >> $env:GITHUB_OUTPUT
+          exit 0
+        }
+        $sdk = $policy.sdk
+        if ($sdk -isnot [System.Collections.IDictionary] -or $sdk.Keys -cnotcontains 'version') {
+          exit 0
+        }
+        'global-json-file=global.json' >> $env:GITHUB_OUTPUT
+        # Fast-path only stable exact or same-minor roll-forward policies, and
+        # verify the result independently: the host can ignore invalid settings.
+        $versionPattern = '\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z'
+        $requested = $null
+        if ($policy.Keys -cnotcontains 'sdk' -or $sdk.version -isnot [string] -or $sdk.version -cnotmatch $versionPattern -or
+            -not [version]::TryParse($sdk.version, [ref]$requested) -or
+            ($sdk.Keys | Where-Object { $_ -cnotin @('version', 'rollForward', 'allowPrerelease') }) -or
+            $sdk.rollForward -isnot [string] -or $sdk.rollForward -cnotin @('disable', 'latestFeature') -or
+            ($sdk.Contains('allowPrerelease') -and $sdk.allowPrerelease -isnot [bool]) -or
+            -not (Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue)) {
+          exit 0
+        }
+        $PSNativeCommandUseErrorActionPreference = $false
+        $version = & dotnet --version 2>$null
+        $resolved = $null
+        if ($LASTEXITCODE -ne 0 -or $version -isnot [string] -or $version -cnotmatch $versionPattern -or
+            -not [version]::TryParse($version, [ref]$resolved) -or
+            $resolved.Major -ne $requested.Major -or $resolved.Minor -ne $requested.Minor -or $resolved -lt $requested -or
+            ($sdk.rollForward -ceq 'disable' -and $resolved -ne $requested)) {
+          exit 0
+        }
+        "version=$version" >> $env:GITHUB_OUTPUT
+        Write-Host "Reusing installed .NET SDK $version (resolved using global.json)."
+        exit 0
     - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      if: steps.installed-sdk.outputs.version == ''
       with:
-        global-json-file: ${{ inputs.global-json-file }}
-        dotnet-version: ${{ inputs.global-json-file == '' && '10.0.x' || '' }}
+        global-json-file: ${{ steps.installed-sdk.outputs.global-json-file || (inputs.global-json-file != 'global.json' && inputs.global-json-file) || '' }}
+        dotnet-version: ${{ steps.installed-sdk.outputs.global-json-file == '' && (inputs.global-json-file == '' || inputs.global-json-file == 'global.json') && '10.0.x' || '' }}

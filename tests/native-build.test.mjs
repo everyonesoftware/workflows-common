@@ -8,6 +8,63 @@ import { fileURLToPath } from 'node:url';
 
 const validator = fileURLToPath(new URL('../actions/validate-native-build/validate.ps1', import.meta.url));
 
+test('the native .NET setup reuses only an SDK resolved by the caller policy', t => {
+  const action = readFileSync(new URL('../actions/setup-native-dotnet-v1/action.yml', import.meta.url), 'utf8');
+  const script = action.match(/id: installed-sdk\r?\n[\s\S]+?run: \|\r?\n([\s\S]+?)(?=\r?\n    - uses:)/)?.[1]?.replace(/^ {8}/gm, '');
+  assert.ok(script, 'SDK probe is missing');
+  assert.match(action, /if: steps\.installed-sdk\.outputs\.version == ''/);
+  const workspace = mkdtempSync(join(tmpdir(), 'native-dotnet-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const output = join(workspace, 'output');
+  const probe = join(workspace, 'probe.ps1');
+  writeFileSync(probe, "$ErrorActionPreference = 'Stop'\n" + script + '\n');
+  const run = () => {
+    writeFileSync(output, '');
+    const result = spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-File', probe], {
+      cwd: workspace, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(output, 'utf8').replace(/\r\n/g, '\n').trim();
+  };
+  assert.equal(run(), '', 'without a policy the installer should remain enabled');
+  const globalJson = join(workspace, 'global.json');
+  writeFileSync(globalJson, '{');
+  assert.equal(run(), 'global-json-file=global.json', 'malformed JSON should leave configured setup enabled');
+  writeFileSync(globalJson, '{}');
+  assert.equal(run(), '', 'a file without sdk.version should leave the default installer enabled');
+  writeFileSync(globalJson, JSON.stringify({ sdk: { version: '999.0.100', rollForward: 'unsupported' } }));
+  assert.equal(run(), 'global-json-file=global.json', 'an unsupported policy should take the configured setup path');
+  for (const sdk of [
+    { version: '999.0.100', rollForward: ['disable'] },
+    { version: '0999.0.100', rollForward: 'disable' },
+    { version: '999.0.100-.', rollForward: 'disable' },
+  ]) {
+    writeFileSync(globalJson, JSON.stringify({ sdk }));
+    assert.equal(run(), 'global-json-file=global.json', 'invalid SDK settings must not bypass setup');
+  }
+  writeFileSync(globalJson, JSON.stringify({ sdk: { version: '999.0.100', rollForward: 'disable' } }));
+  assert.equal(run(), 'global-json-file=global.json', 'an incompatible SDK should leave the configured installer enabled');
+  const sdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' });
+  if (sdk.error?.code === 'ENOENT' || sdk.status !== 0) {
+    t.diagnostic('No SDK is installed; only fallback behavior was exercised');
+    return;
+  }
+  const version = sdk.stdout.trim();
+  writeFileSync(globalJson, `{"sdk":{"version":${JSON.stringify(version)},"rollForward":"unsupported","rollForward":"latestFeature"}}`);
+  assert.equal(run(), 'global-json-file=global.json', 'duplicate SDK keys must not bypass setup');
+  writeFileSync(globalJson, `{"sdk":{"rollForward":"unsupported"},"sdk":{"version":${JSON.stringify(version)},"rollForward":"latestFeature"}}`);
+  assert.equal(run(), 'global-json-file=global.json', 'duplicate SDK objects must not bypass setup');
+  writeFileSync(globalJson, JSON.stringify({ sdk: { version, rollForward: 'disable' } }));
+  assert.equal(run(), `global-json-file=global.json\nversion=${version}`,
+    'a compatible SDK should bypass setup');
+  writeFileSync(globalJson, JSON.stringify({ sdk: { version, rollForward: 'latestFeature', allowPrerelease: false } }));
+  const rolled = spawnSync('dotnet', ['--version'], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(rolled.status, 0, rolled.stderr);
+  assert.equal(run(), `global-json-file=global.json\nversion=${rolled.stdout.trim()}`,
+    'a compatible stable latestFeature SDK should bypass setup');
+});
+
 test('native build input and staged artifact validation', async t => {
   assert.ok(existsSync(validator), 'native build validator is missing');
   const workspace = mkdtempSync(join(tmpdir(), 'native-build-'));

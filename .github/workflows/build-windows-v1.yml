@@ -74,6 +74,8 @@ jobs:
           artifact-name: ${{ inputs.artifact-name }}
           artifact-path: ${{ inputs.artifact-path }}
       - uses: $/actions/setup-native-dotnet-v1
+        with:
+          global-json-file: ${{ hashFiles('global.json') != '' && 'global.json' || '' }}
       - uses: $/actions/restore-windows-common-v1
         if: inputs.windows-common-projects != ''
         with:

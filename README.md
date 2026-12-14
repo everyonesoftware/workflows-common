@@ -53,7 +53,7 @@ The notify job checks no caller code out. It joins Tailscale using workload iden
 
 ## Native build workflows
 
-Callers with their own build jobs can use the same pinned `actions/setup-native-android-v1` and `actions/setup-native-dotnet-v1` composites. Android supports `cache-disabled: 'true'`; .NET takes an optional `global-json-file` to preserve the caller's SDK pin. These actions do not receive signing credentials or publish anything.
+Callers with their own build jobs can use the same pinned `actions/setup-native-android-v1` and `actions/setup-native-dotnet-v1` composites. Android supports `cache-disabled: 'true'`; .NET takes an optional `global-json-file` to preserve the caller's SDK selection. Windows builds pass the workspace-root `global.json` when present. In that case the composite reuses an installed SDK only when `dotnet --version` successfully resolves it under the file's SDK policy; otherwise it runs the pinned setup action. Callers without a file retain the .NET 10 setup default. These actions do not receive signing credentials or publish anything.
 
 `actions/retain-native-artifact-v1` and `actions/restore-native-artifact-v1` each take `name` and `path`. Retain archives the already-verified staging directory for 30 days and fails on missing files; overwrite on rerun is enabled unless set to `'false'`. Restore downloads only the exact named artifact from the current run and treats a digest mismatch as fatal. Caller jobs still own all package and signer verification.
 
