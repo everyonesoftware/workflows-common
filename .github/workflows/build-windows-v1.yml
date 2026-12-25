@@ -19,6 +19,10 @@ on:
         description: Workspace-relative staging directory
         type: string
         required: true
+      artifact-retention-days:
+        description: Days to retain the temporary release artifact
+        type: number
+        default: 1
       evidence-path:
         description: Optional separate workspace-relative directory for non-secret diagnostics
         type: string
@@ -154,3 +158,4 @@ jobs:
         with:
           name: ${{ inputs.artifact-name }}
           path: ${{ inputs.artifact-path }}
+          retention-days: ${{ inputs.artifact-retention-days }}

@@ -79,6 +79,20 @@ test('delegates selected builds and restores the exact artifact names into separ
   assert.match(step(release, 'Verify source and plan native releases'), /GH_TOKEN: \$\{\{ github\.event_name != 'pull_request' && github\.token \|\| '' \}\}/);
 });
 
+test('temporary native release artifacts expire after one day unless the caller overrides retention', () => {
+  const retain = source('actions/retain-native-artifact-v1/action.yml');
+  assert.match(retain, /^  retention-days:\n    description: [^\n]+\n    default: '1'$/m);
+  assert.match(retain, /^        retention-days: \$\{\{ inputs\.retention-days \}\}$/m);
+  for (const workflow of [release, windows, source('.github/workflows/build-android-v1.yml')]) {
+    assert.match(workflow, /^      artifact-retention-days:\n        description: [^\n]+\n        type: number\n        default: 1$/m);
+  }
+  assert.equal((release.match(/^      artifact-retention-days: \$\{\{ inputs\.artifact-retention-days \}\}$/gm) ?? []).length, 3);
+  for (const build of [windows, source('.github/workflows/build-android-v1.yml')]) {
+    assert.match(build.split('uses: $/actions/retain-native-artifact-v1')[1], /^          retention-days: \$\{\{ inputs\.artifact-retention-days \}\}$/m);
+  }
+  assert.match(step(windows, 'Retain Windows diagnostics'), /retention-days: 30/);
+});
+
 test('plan and publish check out full history at the event SHA', () => {
   for (const mode of ['plan','publish']) {
     const job = release.split(`\n  ${mode}:\n`)[1]?.split(/\n  \w+:/)[0];

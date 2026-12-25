@@ -7,6 +7,10 @@ on:
         description: Workspace-relative release configuration file
         type: string
         default: .github/release.json
+      artifact-retention-days:
+        description: Days to retain temporary native release artifacts
+        type: number
+        default: 1
       android-common-maven-user:
         description: Opt in to authenticated Android Common restores in the trusted Android build
         type: string
@@ -106,6 +110,7 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       artifact-name: release-android-${{ github.sha }}
       artifact-path: ${{ needs.plan.outputs.android-path }}
+      artifact-retention-days: ${{ inputs.artifact-retention-days }}
       signing-enabled: true
       android-common-maven-user: ${{ inputs.android-common-maven-user }}
       android-common-maven-mirror: ${{ inputs.android-common-maven-mirror }}
@@ -127,6 +132,7 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       artifact-name: release-android-tv-${{ github.sha }}
       artifact-path: ${{ needs.plan.outputs.android-tv-path }}
+      artifact-retention-days: ${{ inputs.artifact-retention-days }}
       signing-enabled: true
       android-common-maven-user: ${{ inputs.android-common-maven-user }}
       android-common-maven-mirror: ${{ inputs.android-common-maven-mirror }}
@@ -149,6 +155,7 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       artifact-name: release-windows-${{ github.sha }}
       artifact-path: ${{ needs.plan.outputs.windows-path }}
+      artifact-retention-days: ${{ inputs.artifact-retention-days }}
       evidence-path: ${{ needs.plan.outputs.windows-evidence }}
       read-publications: true
       windows-common-projects: ${{ inputs.windows-common-projects }}

@@ -1,5 +1,5 @@
 name: Retain native artifact v1
-description: Retain one verified native release staging directory for 30 days
+description: Temporarily retain one verified native release staging directory
 inputs:
   name:
     description: Exact artifact name in this run
@@ -10,6 +10,9 @@ inputs:
   overwrite:
     description: Allow replacement of the same artifact on rerun
     default: 'true'
+  retention-days:
+    description: Days to retain the Actions artifact, subject to repository policy
+    default: '1'
 runs:
   using: composite
   steps:
@@ -18,7 +21,7 @@ runs:
         name: ${{ inputs.name }}
         path: ${{ inputs.path }}/
         if-no-files-found: error
-        retention-days: 30
+        retention-days: ${{ inputs.retention-days }}
         include-hidden-files: false
         archive: true
         overwrite: ${{ inputs.overwrite }}
