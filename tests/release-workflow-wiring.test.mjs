@@ -90,7 +90,8 @@ test('temporary native release artifacts expire after one day unless the caller 
   for (const build of [windows, source('.github/workflows/build-android-v1.yml')]) {
     assert.match(build.split('uses: $/actions/retain-native-artifact-v1')[1], /^          retention-days: \$\{\{ inputs\.artifact-retention-days \}\}$/m);
   }
-  assert.match(step(windows, 'Retain Windows diagnostics'), /retention-days: 30/);
+  assert.match(step(windows, 'Retain Windows diagnostics'), /retention-days: 3$/m);
+  assert.match(step(windows, 'Retain Windows diagnostics'), /if: failure\(\) && /);
 });
 
 test('plan and publish check out full history at the event SHA', () => {
@@ -132,7 +133,7 @@ test('Windows diagnostics are independent of the build result and require a safe
   const validation = step(windows, 'Validate diagnostic directory even after a failed build');
   const upload = step(windows, 'Retain Windows diagnostics');
   assert.match(validation, /if: always\(\)/);
-  assert.match(upload, /if: always\(\).*steps\.evidence\.outputs\.available == 'true'/);
+  assert.match(upload, /if: failure\(\).*steps\.evidence\.outputs\.available == 'true'/);
   assert.match(upload, /name: \$\{\{ inputs\.artifact-name \}\}-evidence/);
   assert.match(step(windows, 'Run caller build'), /if: '!inputs\.read-publications'/);
   assert.match(step(windows, 'Run trusted caller build with read-only publication access'), /if: inputs\.read-publications[\s\S]+GH_TOKEN: \$\{\{ github\.token \}\}/);
